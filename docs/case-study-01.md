@@ -16,6 +16,23 @@ Shared libraries provide models, platform configuration, an API client, auth sta
 
 ## Reproduce the benchmark
 
+From the root of a clean checkout, use Node 22 and pnpm 11.25.0. Make sure localhost ports 4200–4205 are free, then run:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec playwright install chromium
+pnpm build:mfes
+node tools/benchmark-products.cjs
+```
+
+On Linux, use `pnpm exec playwright install --with-deps chromium` if system browser dependencies are missing. Run the harness after the production build exits successfully. Native Federation can regenerate tracked `tsconfig.federation.json` files during the build.
+
+The [benchmark harness](../tools/benchmark-products.cjs) starts and stops its own loopback servers, serves the catalogue fixture over HTTP, and prints JSON lines for the revision and runtime versions, all nine samples, and the median. It exits with an error on an invalid sample rather than publishing a partial median. Redirect standard output to a file outside the checkout if you want to retain the samples. Run with minimal background load and use the same OS, browser and power settings for both revisions.
+
+To repeat the historical baseline, build revision `5c752bf80e8d591948bf835ad67ddce4f7be3e71` in a separate checkout with the same install, browser setup, and build commands. From the checkout containing the harness, run `node tools/benchmark-products.cjs ../path-to-baseline-checkout`. The optional path supplies both the production artifacts and the lockfile-installed Playwright dependency. Use the same approach with `b2c03ce` for the preload variant. New runs produce new measurements. The tables below preserve the original results.
+
+### Measurement protocol
+
 1. Use Node 22, pnpm 11.25.0, and the same locked Chromium version for both revisions. Run `pnpm install --frozen-lockfile` and `pnpm build:mfes` separately at each recorded commit. Serve `dist/apps/shell/browser` on localhost:4200 with an HTML fallback for `/products`. Serve `dist/<remote>/browser` on the five manifest ports with CORS enabled for the shell. Verify the manifest and remote entries return JSON.
 2. Serve `GET /api/products` from the shell origin with a fixed JSON payload and latency policy. The [CI fixture](../apps/shell-e2e/src/products-federation.spec.ts) supplies a reproducible one-product payload. Use an HTTP endpoint for timing runs so the request goes through the network profile. Record the server command, headers, compression, fixture bytes, OS, CPU, and browser version. Keep them fixed.
 3. Use desktop Chromium at 1365 × 768 with device scale factor 1, 4× CPU slowdown, 150 ms latency, 1.6 Mbps download, and 750 Kbps upload. Open a fresh browser context with a cold cache for each direct navigation. Collect nine valid runs per revision, alternating revisions where practical. Use a fixed 10-second capture window and report timeouts and failed fixture renders separately.
