@@ -16,6 +16,9 @@
     "sharedGlobals": []
   },
   "targetDefaults": {
+    "federation-build": {
+      "parallelism": false
+    },
     "@angular/build:application": {
       "cache": true,
       "dependsOn": ["^build"],
