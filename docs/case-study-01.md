@@ -122,6 +122,29 @@ On 2026-12-26, a fresh worktree at main commit `9408c28d83dd084f09221727e4dc2a43
 
 JavaScript totals matched exactly at 839,556 transferred bytes and 832,560 decoded bytes per run. Rerun ranges were 6,852–7,028 ms for LCP, 7,027.8–7,179.9 ms for the fixture card, and 564.4–642.7 ms for V8 trace spans. All three ranges overlap the recorded After ranges. The higher medians show run-to-run drift in this lab batch, with no clear evidence of a regression.
 
+### Post-fix clean checkout
+
+On 2026-12-26, a fresh worktree at main commit `07d90ee7802f4788dfd3388e6200a8284c39101b` ran the standard `corepack pnpm build:mfes` command with the production federation targets serialized by Nx. All six builds succeeded and the emitted shell Angular core module exported `LOCALE_ID`. The previous bootstrap error did not recur in the diagnostic capture or any of the nine cold runs. The capture and benchmark used Node 22.22.1 and headless Chromium 153.0.8010.12.
+
+| Request | Recorded After (ms) | Post-fix capture (ms) |
+| --- | ---: | ---: |
+| Shell federation manifest | 184–367 | 231–408 |
+| Products remote entry | 1,502–1,871 | 1,988–2,348 |
+| Products route exposure | 6,500–6,676 | 7,413–7,605 |
+| Catalogue API | 6,916–7,096 | 8,133–8,355 |
+
+These are request start and finish times from navigation in one diagnostic capture per variant, outside the nine-run samples. All four requests returned HTTP 200 in the post-fix capture. The API request started 1.22 s later in this single capture.
+
+| Median | Recorded After | Post-fix rerun | Drift vs. After |
+| --- | ---: | ---: | ---: |
+| LCP | 6,940 ms | 6,952 ms | +12 ms (+0.17%) |
+| Time to API-backed fixture card | 7,101.5 ms | 7,129.0 ms | +27.5 ms (+0.39%) |
+| JS transferred | 819.9 KiB | 819.9 KiB | 0 |
+| Decoded JS | 813.0 KiB | 813.0 KiB | 0 |
+| V8 parse/compile trace spans | 581.7 ms | 589.3 ms | +7.6 ms (+1.3%) |
+
+The nine-run fixture-card median shifted by 27.5 ms, much less than the API start shift in the single diagnostic. Seven LCP candidates were the demo heading and two were the API-backed fixture heading, making fixture-card timing the more consistent readiness comparison. JavaScript totals stayed at 839,556 transferred bytes and 832,560 decoded bytes per run. These lab measurements do not establish that build serialization changes page performance.
+
 ## Further interventions and trade-offs
 
 - If unrelated remote metadata delays shell bootstrap, trial deferring one non-catalogue remote until its first route visit. Rerun its routing smoke coverage and record any first-visit delay for that remote.
