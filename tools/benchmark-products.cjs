@@ -7,7 +7,8 @@ const { createRequire } = require('node:module');
 // An optional checkout path lets this harness measure a historical revision.
 const args = process.argv.slice(2);
 const waterfall = args[0] === '--waterfall';
-const workspace = args[waterfall ? 1 : 0];
+const smoke = args[0] === '--smoke';
+const workspace = args[waterfall || smoke ? 1 : 0];
 const root = workspace
   ? path.resolve(workspace)
   : path.resolve(__dirname, '..');
@@ -260,14 +261,36 @@ async function measure(browser) {
   const servers = [];
   let browser;
   try {
-    if (args.length > (waterfall ? 2 : 1) || workspace?.startsWith('-')) {
+    if (
+      args.length > (waterfall || smoke ? 2 : 1) ||
+      workspace?.startsWith('-')
+    ) {
       throw new Error(
-        'Usage: node tools/benchmark-products.cjs [--waterfall] [checkout-path]'
+        'Usage: node tools/benchmark-products.cjs [--waterfall|--smoke] [checkout-path]'
       );
     }
     for (const [i, app] of origins.entries()) servers.push(await serve(app, i));
-    const { chromium } = requireFromWorkspace('@playwright/test');
+    const { chromium, expect } = requireFromWorkspace('@playwright/test');
     browser = await chromium.launch();
+    if (smoke) {
+      const page = await browser.newPage();
+      const [remoteEntry] = await Promise.all([
+        page.waitForResponse('http://localhost:4202/remoteEntry.json'),
+        page.goto('http://localhost:4200/products', {
+          waitUntil: 'domcontentloaded',
+        }),
+      ]);
+      expect(remoteEntry.ok()).toBe(true);
+      const card = page.getByRole('article').filter({
+        has: page.getByRole('heading', { name: fixture[0].name, exact: true }),
+      });
+      await expect(card).toBeVisible({ timeout: 30000 });
+      await expect(
+        card.getByText(`${fixture[0].stock} in stock`, { exact: true })
+      ).toBeVisible();
+      console.log('Production /products federation smoke passed.');
+      return;
+    }
     console.log(
       JSON.stringify({
         revision: execFileSync('git', ['rev-parse', 'HEAD'], {
