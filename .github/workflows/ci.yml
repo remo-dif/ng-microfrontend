@@ -42,7 +42,10 @@ jobs:
         run: pnpm exec nx-cloud start-ci-run --distribute-on="3 linux-medium-js" --stop-agents-after="e2e"
       - run: pnpm nx affected -t lint,build,federation-build --base=$NX_BASE --head=$NX_HEAD --parallel=3
       - run: pnpm nx affected -t test --base=$NX_BASE --head=$NX_HEAD --parallel=3 --configuration=ci
-      - run: pnpm exec playwright test --config apps/shell-e2e/playwright.config.ts --project=chromium
+      - name: Run Chromium routing and federation contract tests
+        env:
+          BASE_URL: http://localhost:4200
+        run: pnpm exec playwright test --config apps/shell-e2e/playwright.config.ts --project=chromium --fail-on-flaky-tests
 
   deploy:
     if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && vars.AWS_DEPLOY_ENABLED == 'true'
