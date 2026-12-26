@@ -16,16 +16,18 @@ Shared libraries provide models, platform configuration, an API client, auth sta
 
 ## Reproduce the benchmark
 
-From the root of a clean checkout, use Node 22 and pnpm 11.25.0. Make sure localhost ports 4200–4205 are free, then run:
+From the root of a clean checkout, select Node 22 with Corepack available on the same PATH. Make sure localhost ports 4200–4205 are free, then run:
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm exec playwright install chromium
-pnpm build:mfes
+node --version
+corepack pnpm --version
+corepack pnpm install --frozen-lockfile
+corepack pnpm exec playwright install chromium
+corepack pnpm build:mfes
 node tools/benchmark-products.cjs
 ```
 
-On Linux, use `pnpm exec playwright install --with-deps chromium` if system browser dependencies are missing. Run the harness after the production build exits successfully. Native Federation can regenerate tracked `tsconfig.federation.json` files during the build.
+Check that `node --version` reports 22.x and `corepack pnpm --version` reports the repository's pinned pnpm 11.25.0. Explicitly invoking `corepack pnpm` uses Corepack from the selected Node installation and bypasses a global pnpm shim that may launch a different Node version. On Linux, use `corepack pnpm exec playwright install --with-deps chromium` if system browser dependencies are missing. Run the harness after the production build exits successfully. Native Federation can regenerate tracked `tsconfig.federation.json` files during the build.
 
 The [benchmark harness](../tools/benchmark-products.cjs) starts and stops its own loopback servers, serves the catalogue fixture over HTTP, and prints JSON lines for the revision and runtime versions, all nine samples, and the median. It exits with an error on an invalid sample rather than publishing a partial median. Redirect standard output to a file outside the checkout if you want to retain the samples. Run with minimal background load and use the same OS, browser and power settings for both revisions.
 
@@ -33,7 +35,7 @@ To repeat the historical baseline, build revision `5c752bf80e8d591948bf835ad67dd
 
 ### Measurement protocol
 
-1. Use Node 22, pnpm 11.25.0, and the same locked Chromium version for both revisions. Run `pnpm install --frozen-lockfile` and `pnpm build:mfes` separately at each recorded commit. Serve `dist/apps/shell/browser` on localhost:4200 with an HTML fallback for `/products`. Serve `dist/<remote>/browser` on the five manifest ports with CORS enabled for the shell. Verify the manifest and remote entries return JSON.
+1. Use Node 22, pnpm 11.25.0, and the same locked Chromium version for both revisions. Run `corepack pnpm install --frozen-lockfile` and `corepack pnpm build:mfes` separately at each recorded commit. Serve `dist/apps/shell/browser` on localhost:4200 with an HTML fallback for `/products`. Serve `dist/<remote>/browser` on the five manifest ports with CORS enabled for the shell. Verify the manifest and remote entries return JSON.
 2. Serve `GET /api/products` from the shell origin with a fixed JSON payload and latency policy. The [CI fixture](../apps/shell-e2e/src/products-federation.spec.ts) supplies a reproducible one-product payload. Use an HTTP endpoint for timing runs so the request goes through the network profile. Record the server command, headers, compression, fixture bytes, OS, CPU, and browser version. Keep them fixed.
 3. Use desktop Chromium at 1365 × 768 with device scale factor 1, 4× CPU slowdown, 150 ms latency, 1.6 Mbps download, and 750 Kbps upload. Open a fresh browser context with a cold cache for each direct navigation. Collect nine valid runs per revision, alternating revisions where practical. Use a fixed 10-second capture window and report timeouts and failed fixture renders separately.
 4. Record the final LCP candidate and its element in each trace, plus when the fixture card first becomes visible. LCP can reflect shell or demo content, so report the card timing alongside it. Sum JS transferred bytes and decoded JS response body bytes across shell and remote origins in the same window. Use network logs that capture cross-origin responses. Report JS parse/compile time separately from decoded size, using the same trace tooling for both revisions.
