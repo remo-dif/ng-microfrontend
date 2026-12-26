@@ -1,0 +1,61 @@
+# Case Study #1 — Cold load of a federated product catalogue
+
+The test flow is a cold visit to the shell's public `/products` URL through the first render of API-backed product cards. It exercises the shell, federation, and catalogue together. This is a demonstration on a personal repository, with synthetic data and no client engagement or field measurements.
+
+## Architecture and three risks
+
+Angular 20.3 and Nx 21.6.11 build a Native Federation shell and five remotes. The [local manifest](../apps/shell/public/federation.manifest.json) maps auth, products, orders, profile, and admin to ports 4201–4205. The [manifest generator](../tools/generate-federation-manifest.mjs) can map those names to deployment paths under one origin. The [shell router](../apps/shell/src/app/app.routes.ts) loads each remote's `./Routes` exposure and reads its `remoteRoutes` export. Login and products are public, orders and profile require authentication, and admin also has a role guard.
+
+Shared libraries provide models, platform configuration, an API client, auth state/guards/interceptor, and header UI. The shell configures HTTP and the platform token. Products consumes those through the shared API client.
+
+| Risk                          | Evidence and consequence                                                                                                                                                                                                                                                                         |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Singleton version coupling    | All six federation configs use `shareAll` with `singleton: true`, `strictVersion: true`, and `requiredVersion: 'auto'`. Independently deployed artifacts can disagree on versions. The configuration alone does not establish how many shared chunks this flow downloads.                        |
+| Boot waterfall                | Shell [main.ts](../apps/shell/src/main.ts) initializes federation from the manifest before bootstrapping Angular. Route exposure loading and then the catalogue request follow. Inspect the trace for unrelated remote entries on the critical path and for the actual overlap between requests. |
+| Host–remote provider coupling | [Products](../products/src/app/remote.routes.ts) injects the shared API client, which depends on shell HTTP and `PLATFORM_CONFIG` when federated. The demo fallback can mask an API regression if a check only asserts that the heading appears.                                                 |
+
+## Reproduce the benchmark
+
+1. Use Node 22, pnpm 11.25.0, and the same locked Chromium version for both revisions. Run `pnpm install --frozen-lockfile` and `pnpm build:mfes` separately at each recorded commit. Serve `dist/apps/shell/browser` on localhost:4200 with an HTML fallback for `/products`. Serve `dist/<remote>/browser` on the five manifest ports with CORS enabled for the shell. Verify the manifest and remote entries return JSON.
+2. Serve `GET /api/products` from the shell origin with a fixed JSON payload and latency policy. The [CI fixture](../apps/shell-e2e/src/products-federation.spec.ts) supplies a reproducible one-product payload. Use an HTTP endpoint for timing runs so the request goes through the network profile. Record the server command, headers, compression, fixture bytes, OS, CPU, and browser version. Keep them fixed.
+3. Use desktop Chromium at 1365 × 768 with device scale factor 1, 4× CPU slowdown, 150 ms latency, 1.6 Mbps download, and 750 Kbps upload. Open a fresh browser context with a cold cache for each direct navigation. Collect nine valid runs per revision, alternating revisions where practical. Use a fixed 10-second capture window and report timeouts and failed fixture renders separately.
+4. Record the final LCP candidate and its element in each trace, plus when the fixture card first becomes visible. LCP can reflect shell or demo content, so report the card timing alongside it. Sum JS transferred bytes and decoded JS response body bytes across shell and remote origins in the same window. Use network logs that capture cross-origin responses. Report JS parse/compile time separately from decoded size, using the same trace tooling for both revisions.
+
+| Metric                                   | Before                                | After     | Change    |
+| ---------------------------------------- | ------------------------------------- | --------- | --------- |
+| Median LCP (ms), with candidate element  | 7,120 — `h2` “Signal-powered monitor” | [pending] | [pending] |
+| Median time to fixture card (ms)         | 7,284.3                               | [pending] | [pending] |
+| Median JS transfer (KiB)                 | 819.9                                 | [pending] | [pending] |
+| Median decoded JS (KiB)                  | 813.0                                 | [pending] | [pending] |
+| Median JS parse/compile trace spans (ms) | 597.3                                 | [pending] | [pending] |
+
+Baseline captured 2026-12-26 on application revision `5c752bf80e8d591948bf835ad67ddce4f7be3e71`, using the production federation outputs from the six-project Nx build. Environment: Windows 11 Pro 10.0.26300, Intel Core i7-13650HX, Node 22.22.1, and headless Chromium 153.0.8010.12 (Playwright 1.63.0). A temporary Node HTTP server served the build outputs on localhost:4200–4205 with `Cache-Control: no-store`, no compression, and no added API delay beyond the configured browser network profile. Each navigation used a fresh context, disabled HTTP cache and service workers, and used the documented viewport and throttling.
+
+| Cold run | LCP (ms) | Fixture card (ms) | Parse/compile spans (ms) |
+| -------: | -------: | ----------------: | -----------------------: |
+|        1 |    7,112 |           7,283.9 |                    597.3 |
+|        2 |    7,232 |           7,385.6 |                    635.0 |
+|        3 |    7,200 |           7,354.0 |                    604.2 |
+|        4 |    7,036 |           7,202.9 |                    563.6 |
+|        5 |    7,120 |           7,284.3 |                    578.8 |
+|        6 |    7,176 |           7,333.4 |                    625.7 |
+|        7 |    7,072 |           7,239.1 |                    577.3 |
+|        8 |    7,084 |           7,251.3 |                    567.4 |
+|        9 |    7,144 |           7,298.8 |                    623.6 |
+
+All nine captured runs completed with no timeouts or fixture failures. Each loaded 30 JavaScript responses, totaling 839,556 transferred bytes (including response headers) and 832,560 decoded body bytes, collected using Chromium DevTools Protocol network events across the shell and remote origins. V8 parse/compile durations merge overlapping matching spans on each thread and sum across threads. They include background waiting spans and are a trace proxy for comparison, rather than a CPU-time or blocking-time measure.
+
+The LCP candidate was the same demo product heading in every run. Fixture timing uses a browser frame callback after the API-backed card gains layout, so it approximates visible readiness. The uncompressed loopback transfer and this synthetic throttling profile describe the lab setup. Warm cache, production compression, real backend latency, and field performance remain unmeasured.
+
+## Candidate interventions and trade-offs
+
+- If unrelated remote metadata delays shell bootstrap, trial deferring one non-catalogue remote until its first route visit. Rerun its routing smoke coverage and record any first-visit delay for that remote.
+- If bundle and trace evidence identify an unnecessary shared dependency on the critical path, narrow one sharing entry at a time while preserving strict sharing for Angular runtime packages. Check for duplicate downloads and version compatibility before adopting the change.
+
+Strict singleton versions reduce runtime duplication but constrain independent releases. More isolation can reduce that coordination cost while increasing bytes or separating runtime state. An Nx monorepo enables atomic source changes, while federation allows distinct deployment units at the cost of runtime contracts and network requests. A single deployable Angular app simplifies those runtime dependencies and gives up independent remote releases.
+
+## CI guardrail and offer
+
+The Chromium quality job uses the local federation dev servers and requires a uniquely named fixture card and stock value. Missing remote exposure, broken provider wiring, or fallback-only rendering fails the check. Configure the GitHub `quality` check as required to enforce merge blocking. The production-build lab benchmark supplies the performance comparison. Hosted CI timing, real-user p75, production CDN behavior, and client outcomes are outside this demonstration.
+
+**B2B Performance Check.** One flow over five days for €2,400 standard, or €1,500 pilot with a written reference in the contract. Deliverables are a reproducible baseline, prioritized changes, before/after evidence for any tested intervention, and a CI guardrail.
