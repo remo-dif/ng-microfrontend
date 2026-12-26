@@ -21,13 +21,13 @@ Shared libraries provide models, platform configuration, an API client, auth sta
 3. Use desktop Chromium at 1365 × 768 with device scale factor 1, 4× CPU slowdown, 150 ms latency, 1.6 Mbps download, and 750 Kbps upload. Open a fresh browser context with a cold cache for each direct navigation. Collect nine valid runs per revision, alternating revisions where practical. Use a fixed 10-second capture window and report timeouts and failed fixture renders separately.
 4. Record the final LCP candidate and its element in each trace, plus when the fixture card first becomes visible. LCP can reflect shell or demo content, so report the card timing alongside it. Sum JS transferred bytes and decoded JS response body bytes across shell and remote origins in the same window. Use network logs that capture cross-origin responses. Report JS parse/compile time separately from decoded size, using the same trace tooling for both revisions.
 
-| Metric                                   | Before                                | After     | Change    |
-| ---------------------------------------- | ------------------------------------- | --------- | --------- |
-| Median LCP (ms), with candidate element  | 7,120 — `h2` “Signal-powered monitor” | [pending] | [pending] |
-| Median time to fixture card (ms)         | 7,284.3                               | [pending] | [pending] |
-| Median JS transfer (KiB)                 | 819.9                                 | [pending] | [pending] |
-| Median decoded JS (KiB)                  | 813.0                                 | [pending] | [pending] |
-| Median JS parse/compile trace spans (ms) | 597.3                                 | [pending] | [pending] |
+| Metric                                   | Before                                | After                  | Change         |
+| ---------------------------------------- | ------------------------------------- | ---------------------- | -------------- |
+| Median LCP (ms), with candidate element  | 7,120 — `h2` “Signal-powered monitor” | 6,940 — same candidate | −180 (−2.5%)   |
+| Median time to fixture card (ms)         | 7,284.3                               | 7,101.5                | −182.8 (−2.5%) |
+| Median JS transfer (KiB)                 | 819.9                                 | 819.9                  | 0.0            |
+| Median decoded JS (KiB)                  | 813.0                                 | 813.0                  | 0.0            |
+| Median JS parse/compile trace spans (ms) | 597.3                                 | 581.7                  | −15.6 (−2.6%)  |
 
 Baseline captured 2026-12-26 on application revision `5c752bf80e8d591948bf835ad67ddce4f7be3e71`, using the production federation outputs from the six-project Nx build. Environment: Windows 11 Pro 10.0.26300, Intel Core i7-13650HX, Node 22.22.1, and headless Chromium 153.0.8010.12 (Playwright 1.63.0). A temporary Node HTTP server served the build outputs on localhost:4200–4205 with `Cache-Control: no-store`, no compression, and no added API delay beyond the configured browser network profile. Each navigation used a fresh context, disabled HTTP cache and service workers, and used the documented viewport and throttling.
 
@@ -47,7 +47,37 @@ All nine captured runs completed with no timeouts or fixture failures. Each load
 
 The LCP candidate was the same demo product heading in every run. Fixture timing uses a browser frame callback after the API-backed card gains layout, so it approximates visible readiness. The uncompressed loopback transfer and this synthetic throttling profile describe the lab setup. Warm cache, production compression, real backend latency, and field performance remain unmeasured.
 
-## Candidate interventions and trade-offs
+## Experiment — preload the federation manifest
+
+One diagnostic run per variant captured the waterfall outside the nine-run samples. Times below are request start and finish in milliseconds from navigation.
+
+| Request                   |      Before | With preload |
+| ------------------------- | ----------: | -----------: |
+| Shell federation manifest | 1,298–1,490 |      184–367 |
+| Products remote entry     | 1,709–2,068 |  1,502–1,871 |
+| Angular core chunk        | 2,292–5,889 |  2,080–5,681 |
+| Products route exposure   | 6,671–6,844 |  6,500–6,676 |
+| Catalogue API             | 7,076–7,261 |  6,916–7,096 |
+
+The [shell HTML](../apps/shell/src/index.html) now preloads the existing manifest as an anonymous fetch. The preload starts while the initial scripts download, and the candidate diagnostic recorded one manifest request. The shell still initializes federation in the same order. Angular core remained a large part of the transfer window in both diagnostics.
+
+The candidate was measured on 2026-12-26 using baseline branch commit `7d229a8` plus the HTML preload. The shell production federation build was regenerated and the five remote artifacts were reused. The same browser, harness, fixture, 10-second window and throttling profile were used. All nine runs succeeded with the same LCP element and the same 30 JavaScript responses and byte totals.
+
+| Cold run | LCP (ms) | Fixture card (ms) | Parse/compile spans (ms) |
+| -------: | -------: | ----------------: | -----------------------: |
+|        1 |    6,924 |           7,085.6 |                    572.4 |
+|        2 |    6,968 |           7,153.9 |                    572.2 |
+|        3 |    6,964 |           7,137.8 |                    590.0 |
+|        4 |    6,940 |           7,101.5 |                    581.7 |
+|        5 |    6,892 |           7,049.2 |                    570.6 |
+|        6 |    6,968 |           7,131.1 |                    603.4 |
+|        7 |    6,932 |           7,084.2 |                    587.6 |
+|        8 |    6,956 |           7,120.9 |                    585.5 |
+|        9 |    6,892 |           7,066.5 |                    573.2 |
+
+The earlier API request and fixture render are consistent with removing the manifest fetch from the startup chain. The small parse/compile difference falls within the overlap between batches and does not establish a CPU improvement. Baseline and candidate ran in separate batches, so machine drift was uncontrolled. The preload was checked in Chromium, and its competition with other resources under different delivery conditions remains unmeasured.
+
+## Further interventions and trade-offs
 
 - If unrelated remote metadata delays shell bootstrap, trial deferring one non-catalogue remote until its first route visit. Rerun its routing smoke coverage and record any first-visit delay for that remote.
 - If bundle and trace evidence identify an unnecessary shared dependency on the critical path, narrow one sharing entry at a time while preserving strict sharing for Angular runtime packages. Check for duplicate downloads and version compatibility before adopting the change.
