@@ -68,6 +68,16 @@ The LCP candidate was the same demo product heading in every run. Fixture timing
 
 ## Experiment — preload the federation manifest
 
+### Capture a waterfall
+
+After building the production federation artifacts with the commands above, run:
+
+```sh
+node tools/benchmark-products.cjs --waterfall
+```
+
+For a historical production build in another checkout, pass its path after the flag: `node tools/benchmark-products.cjs --waterfall ../path-to-checkout`. Redirect stdout to a file to retain the capture. The command prints revision and runtime metadata followed by one diagnostic JSON record with a `requests` array. Use each request's URL, HTTP status, `startMs`, and `endMs` to compare the manifest, remote entry, Angular Core chunk, route exposure, and catalogue API. Timings are relative to the document request start. An unfinished request has a null end time. The diagnostic uses the same fixture, throttling, and capture window as the benchmark and is separate from the nine measured samples. Run without the flag to collect medians.
+
 One diagnostic run per variant captured the waterfall outside the nine-run samples. Times below are request start and finish in milliseconds from navigation.
 
 | Request                   |      Before | With preload |

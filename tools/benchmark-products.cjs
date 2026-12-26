@@ -5,8 +5,11 @@ const { execFileSync } = require('node:child_process');
 const { createRequire } = require('node:module');
 
 // An optional checkout path lets this harness measure a historical revision.
-const root = process.argv[2]
-  ? path.resolve(process.argv[2])
+const args = process.argv.slice(2);
+const waterfall = args[0] === '--waterfall';
+const workspace = args[waterfall ? 1 : 0];
+const root = workspace
+  ? path.resolve(workspace)
   : path.resolve(__dirname, '..');
 const requireFromWorkspace = createRequire(path.join(root, 'package.json'));
 const fixture = [
@@ -87,6 +90,47 @@ async function measure(browser) {
     const cdp = await context.newCDPSession(page);
     const scripts = new Map();
     const trace = [];
+    const requests = new Map();
+    let navigationStart;
+    if (waterfall) {
+      cdp.on('Network.requestWillBeSent', (event) => {
+        const url = event.request.url;
+        if (
+          navigationStart === undefined &&
+          event.type === 'Document' &&
+          url === 'http://localhost:4200/products'
+        ) {
+          navigationStart = event.timestamp;
+        }
+        if (
+          navigationStart === undefined ||
+          !/^http:\/\/localhost:420[0-5]\//.test(url)
+        ) {
+          return;
+        }
+        requests.set(event.requestId, {
+          url,
+          type: event.type,
+          startMs: (event.timestamp - navigationStart) * 1000,
+          endMs: null,
+        });
+      });
+      cdp.on('Network.responseReceived', (event) => {
+        const request = requests.get(event.requestId);
+        if (request) request.status = event.response.status;
+      });
+      cdp.on('Network.loadingFinished', (event) => {
+        const request = requests.get(event.requestId);
+        if (request) request.endMs = (event.timestamp - navigationStart) * 1000;
+      });
+      cdp.on('Network.loadingFailed', (event) => {
+        const request = requests.get(event.requestId);
+        if (request) {
+          request.endMs = (event.timestamp - navigationStart) * 1000;
+          request.error = event.errorText;
+        }
+      });
+    }
     cdp.on('Network.responseReceived', ({ requestId, response }) => {
       if (/^http:\/\/localhost:420[0-5]\/.+\.js(?:\?|$)/.test(response.url)) {
         scripts.set(requestId, {
@@ -205,6 +249,7 @@ async function measure(browser) {
       ),
       compileMs: compileUs / 1000,
       breakdown,
+      ...(waterfall && { requests: [...requests.values()] }),
     };
   } finally {
     await context.close();
@@ -215,6 +260,11 @@ async function measure(browser) {
   const servers = [];
   let browser;
   try {
+    if (args.length > (waterfall ? 2 : 1) || workspace?.startsWith('-')) {
+      throw new Error(
+        'Usage: node tools/benchmark-products.cjs [--waterfall] [checkout-path]'
+      );
+    }
     for (const [i, app] of origins.entries()) servers.push(await serve(app, i));
     const { chromium } = requireFromWorkspace('@playwright/test');
     browser = await chromium.launch();
@@ -228,6 +278,12 @@ async function measure(browser) {
         node: process.version,
       })
     );
+    if (waterfall) {
+      console.log(
+        JSON.stringify({ diagnostic: 'waterfall', ...(await measure(browser)) })
+      );
+      return;
+    }
     const samples = [];
     for (let run = 1; run <= 9; run++) {
       try {
