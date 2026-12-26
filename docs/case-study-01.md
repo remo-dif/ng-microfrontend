@@ -96,6 +96,20 @@ The candidate was measured on 2026-12-26 using baseline branch commit `7d229a8` 
 
 The earlier API request and fixture render are consistent with removing the manifest fetch from the startup chain. The small parse/compile difference falls within the overlap between batches and does not establish a CPU improvement. Baseline and candidate ran in separate batches, so machine drift was uncontrolled. The preload was checked in Chromium, and its competition with other resources under different delivery conditions remains unmeasured.
 
+## Reproducibility check — clean checkout of main
+
+On 2026-12-26, a fresh worktree at main commit `9408c28d83dd084f09221727e4dc2a43698bb1ea` ran the documented commands with Node 22.22.1, Corepack-managed pnpm 11.25.0, and headless Chromium 153.0.8010.12. The frozen install and all six production federation builds completed without the Node 24 engine warning. All nine cold runs completed with no timeouts or fixture failures. Chromium selected the demo product heading “Signal-powered monitor” as LCP in every run.
+
+| Median | Recorded After | Clean-checkout rerun | Drift vs. After |
+| --- | ---: | ---: | ---: |
+| LCP | 6,940 ms | 6,964 ms | +24 ms (+0.35%) |
+| Time to API-backed fixture card | 7,101.5 ms | 7,132.6 ms | +31.1 ms (+0.44%) |
+| JS transferred | 819.9 KiB | 819.9 KiB | 0 |
+| Decoded JS | 813.0 KiB | 813.0 KiB | 0 |
+| V8 parse/compile trace spans | 581.7 ms | 601.0 ms | +19.3 ms (+3.3%) |
+
+JavaScript totals matched exactly at 839,556 transferred bytes and 832,560 decoded bytes per run. Rerun ranges were 6,852–7,028 ms for LCP, 7,027.8–7,179.9 ms for the fixture card, and 564.4–642.7 ms for V8 trace spans. All three ranges overlap the recorded After ranges. The higher medians show run-to-run drift in this lab batch, with no clear evidence of a regression.
+
 ## Further interventions and trade-offs
 
 - If unrelated remote metadata delays shell bootstrap, trial deferring one non-catalogue remote until its first route visit. Rerun its routing smoke coverage and record any first-visit delay for that remote.
